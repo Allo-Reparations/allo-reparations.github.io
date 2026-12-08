@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Mon Stock">
@@ -15,6 +15,7 @@
     --bleu:#2563eb; --vert:#16a34a; --rouge:#dc2626; --orange:#f59e0b;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body,button,input,select,.art,.chip{touch-action:manipulation}
   body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
   header{background:var(--ink);color:#fff;padding:calc(18px + env(safe-area-inset-top)) 18px 22px;border-radius:0 0 24px 24px}
   header .haut{display:flex;justify-content:space-between;align-items:center}
@@ -34,8 +35,9 @@
   input,select{font-size:17px;padding:14px;width:100%;border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);font-family:inherit;-webkit-appearance:none;appearance:none}
   input:focus,select:focus{outline:2px solid var(--bleu);border-color:transparent}
   .ok{width:auto;padding:0 18px;background:var(--ink);font-size:16px;border-radius:14px}
-  #lecteur{margin-top:12px;border-radius:16px;overflow:hidden;background:#000}
-  #lecteur:empty{display:none}
+  #lecteur{display:none;width:100%;margin-top:12px;border-radius:16px;overflow:hidden;background:#000}
+  #lecteur.actif{display:block}
+  #lecteur video{width:100% !important;display:block}
   .stopscan{background:#475569;margin-top:8px;display:none}
   /* fiche article */
   #fiche{display:none;background:var(--card);border-radius:20px;padding:18px;margin-top:14px;box-shadow:0 4px 18px rgba(15,23,42,.08)}
@@ -154,6 +156,8 @@ let stock = [];
 let courant = null;   // code de l'article ouvert
 let catFiltre = "";
 let scanner = null;
+let numEnvoi = 0;
+let scanFini = false;
 
 // ---------- utilitaires ----------
 const $ = id => document.getElementById(id);
@@ -327,18 +331,34 @@ async function modifier(sens){
     if(!p.nom){ msg("Donne un nom à l'article", true); $("nNom").focus(); return; }
     if(!p.cat){ msg("Choisis une catégorie", true); return; }
   }
+  // mise à jour immédiate à l'écran, l'envoi à Google se fait en arrière-plan
+  const avant = JSON.parse(JSON.stringify(stock));
+  if(existe){
+    existe.qte = Math.max(0, existe.qte + sens * n);
+    if(p.cat) existe.cat = p.cat;
+    existe.ref = p.ref;
+  }else{
+    stock.push({code:courant, nom:p.nom, qte:Math.max(0, sens * n), cat:p.cat, ref:p.ref});
+  }
+  afficher();
+  msg(sens > 0 ? `+${n} ajouté` : `−${n} retiré`);
+  fermerFiche();
+  const num = ++numEnvoi;
   try{
-    stock = await appel(p);
-    afficher();
-    msg(sens > 0 ? `+${n} ajouté` : `−${n} retiré`);
-    fermerFiche();
-  }catch(e){ msg("Erreur d'enregistrement", true); }
+    const rep = await appel(p);
+    if(num === numEnvoi){ stock = rep; afficher(); }
+  }catch(e){
+    stock = avant; afficher();
+    msg("Pas enregistré, réessaie", true);
+  }
 }
 
 // ---------- scan ----------
 async function lancerScan(){
   if(scanner) return;
   fermerFiche();
+  scanFini = false;
+  $("lecteur").classList.add("actif");   // la zone doit être visible AVANT d'ouvrir la caméra
   const F = Html5QrcodeSupportedFormats;
   scanner = new Html5Qrcode("lecteur", {
     formatsToSupport:[F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.QR_CODE],
@@ -348,14 +368,19 @@ async function lancerScan(){
   try{
     await scanner.start({facingMode:"environment"},
       {fps:15, qrbox:(w,h) => ({width:Math.floor(w*0.85), height:Math.floor(Math.min(h,w)*0.45)})},
-      async code => { if(navigator.vibrate) navigator.vibrate(80); await arreterScan(); ouvrir(code); });
+      async code => {
+        if(scanFini) return; scanFini = true;
+        if(navigator.vibrate) navigator.vibrate(80);
+        await arreterScan(); ouvrir(code);
+      });
+    $("lecteur").scrollIntoView({behavior:"smooth", block:"center"});
   }catch(e){
     await arreterScan(); msg("Caméra indisponible", true);
   }
 }
 async function arreterScan(){
   if(scanner){ try{ await scanner.stop(); }catch(e){} try{ scanner.clear(); }catch(e){} scanner = null; }
-  $("lecteur").innerHTML = ""; $("stopScan").style.display = "none";
+  $("lecteur").innerHTML = ""; $("lecteur").classList.remove("actif"); $("stopScan").style.display = "none";
 }
 
 charger();
